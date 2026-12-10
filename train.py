@@ -1,6 +1,7 @@
 import argparse
 import csv
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -20,6 +21,7 @@ from config import (
     TRAIN_EVAL_EPISODES,
     TRAIN_EVAL_EVERY,
     TRAIN_EVAL_SEED,
+    TRAINING_LEVELS,
     WARMUP_STEPS,
 )
 from evaluate import evaluate_level, win_rate
@@ -27,8 +29,9 @@ from snake_env import SnakeEnv
 from state import build_state
 from tensorflow.keras import Sequential
 
-EPISODE_FIELDS = ["episode", "level", "reward", "steps", "apples", "reason", "epsilon", "loss"]
+EPISODE_FIELDS = ["episode", "level", "reward", "steps", "apples", "reason", "epsilon", "loss", "elapsed_s"]
 EVAL_FIELDS = ["episode", "level", "win_rate"]
+DURATION_FIELDS = ["episodes", "total_seconds", "seconds_per_episode"]
 
 
 @dataclass
@@ -96,12 +99,13 @@ def append_row(path: str, fields: list[str], row: dict) -> None:
         writer.writerow(row)
 
 
-def episode_row(episode: int, env: SnakeEnv, result: EpisodeResult, epsilon: float, learner: Learner) -> dict:
+def episode_row(episode: int, env: SnakeEnv, result: EpisodeResult, epsilon: float, learner: Learner, elapsed: float) -> dict:
     loss = float(np.mean(learner.losses)) if learner.losses else float("nan")
     learner.losses.clear()
     return {
         "episode": episode, "level": env.level_id, "reward": round(result.reward, 3), "steps": result.steps,
         "apples": env.apples_eaten, "reason": result.reason, "epsilon": round(epsilon, 3), "loss": round(loss, 5),
+        "elapsed_s": round(elapsed, 3),
     }
 
 
@@ -126,24 +130,35 @@ def save_if_best(learner: Learner, score: float, best_score: float, run_dir: str
     return score
 
 
-def train(levels: list[int], episodes: int, run_dir: str) -> None:
+def train(levels: list[int], episodes: int, run_dir: str) -> float:
+    start = time.perf_counter()
     learner, envs = make_learner(SEED), make_envs(levels)
     best_score = -1.0
     for episode in range(1, episodes + 1):
         env, epsilon = choose_level(envs, learner.rng), epsilon_at(episode, episodes)
         result = run_training_episode(env, learner, epsilon, SEED + episode)
-        row = episode_row(episode, env, result, epsilon, learner)
+        row = episode_row(episode, env, result, epsilon, learner, time.perf_counter() - start)
         append_row(os.path.join(run_dir, "episodes.csv"), EPISODE_FIELDS, row)
         if episode % PROGRESS_EVERY == 0:
             print_progress(row)
         if episode % TRAIN_EVAL_EVERY == 0:
             best_score = save_if_best(learner, periodic_evaluation(learner, envs, episode, run_dir), best_score, run_dir)
     learner.online.save_weights(os.path.join(run_dir, "final.weights.h5"))
+    return time.perf_counter() - start
+
+
+def save_duration(run_dir: str, episodes: int, seconds: float) -> None:
+    row = {"episodes": episodes, "total_seconds": round(seconds, 2), "seconds_per_episode": round(seconds / episodes, 4)}
+    with open(os.path.join(run_dir, "duration.csv"), "w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=DURATION_FIELDS)
+        writer.writeheader()
+        writer.writerow(row)
+    print(f"duracion: {seconds / 60:.1f} min ({seconds:.1f} s, {row['seconds_per_episode']} s/episodio)")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--levels", type=int, nargs="+", default=list(range(1, len(LEVEL_PATHS) + 1)))
+    parser.add_argument("--levels", type=int, nargs="+", default=list(TRAINING_LEVELS))
     parser.add_argument("--episodes", type=int, default=EPISODES)
     parser.add_argument("--run-name", default=datetime.now().strftime("%Y%m%d-%H%M%S"))
     return parser.parse_args()
@@ -153,7 +168,7 @@ def main() -> None:
     args = parse_args()
     run_dir = os.path.join(RUNS_DIR, args.run_name)
     os.makedirs(run_dir, exist_ok=True)
-    train(args.levels, args.episodes, run_dir)
+    save_duration(run_dir, args.episodes, train(args.levels, args.episodes, run_dir))
     print(f"pesos guardados en {run_dir}")
 
 

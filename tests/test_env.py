@@ -49,7 +49,7 @@ class SnakeEnvTest(unittest.TestCase):
 
     def test_eating_without_growth_keeps_length(self) -> None:
         env = env_with_apple((4, 5))
-        env.apples_to_win = 2
+        env.apples_to_win, env.grows = 2, False
         self.assertEqual(env.step(STRAIGHT), (REWARD_APPLE, False, False, "apple"))
         self.assertEqual(len(env.body), 2)
 
@@ -84,6 +84,17 @@ class StateTest(unittest.TestCase):
         env = env_with_apple((2, 0), LEVEL_3)
         env.body = [(4, 1), (4, 0)]
         np.testing.assert_array_equal(build_state(env)[:6], [0, 1, 0, 0, 1, 0])
+
+    def test_room_is_full_in_open_board_and_zero_when_blocked(self) -> None:
+        env = env_with_apple((0, 0))
+        env.body = [(4, 7), (4, 6)]
+        np.testing.assert_allclose(build_state(env)[7:], [0, 1, 1])
+
+    def test_reachable_area_detects_dead_end(self) -> None:
+        env = env_with_apple((0, 0))
+        env.direction = UP
+        env.body = [(1, 0), (2, 0), (2, 1), (1, 1), (0, 1), (0, 2)]
+        np.testing.assert_allclose(build_state(env)[7:], [1 / 6, 0, 0])
 
 
 if __name__ == "__main__":

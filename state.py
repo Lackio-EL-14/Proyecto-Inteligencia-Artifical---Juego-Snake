@@ -2,7 +2,7 @@ from collections import deque
 
 import numpy as np
 
-from config import USE_APPLE_DISTANCE
+from config import USE_APPLE_DISTANCE, USE_REACHABLE_AREA
 from snake_env import DIRECTION_DELTAS, STRAIGHT, TURN_LEFT, TURN_RIGHT, Cell, SnakeEnv, next_cell, turn
 
 RELATIVE_ACTIONS = (STRAIGHT, TURN_RIGHT, TURN_LEFT)
@@ -58,6 +58,27 @@ def apple_distance(env: SnakeEnv, distances: dict[Cell, int]) -> float:
     return min(distances.get(env.head, total), total) / total
 
 
+def reachable_area(env: SnakeEnv, cell: Cell) -> int:
+    if is_blocked(env, cell):
+        return 0
+    reached = {cell}
+    frontier = deque([cell])
+    while frontier:
+        for neighbor in neighbors(frontier.popleft()):
+            if neighbor not in reached and neighbor != env.head and is_walkable(env, neighbor):
+                reached.add(neighbor)
+                frontier.append(neighbor)
+    return len(reached)
+
+
+def room_for_body(env: SnakeEnv, cell: Cell) -> float:
+    return min(1.0, reachable_area(env, cell) / len(env.body))
+
+
+def area_features(env: SnakeEnv) -> list[float]:
+    return [room_for_body(env, cell) for cell in relative_cells(env)]
+
+
 def build_state(env: SnakeEnv) -> np.ndarray:
     distances = {} if env.apple is None else bfs_distances(env, env.apple)
     features: list[float] = []
@@ -65,7 +86,15 @@ def build_state(env: SnakeEnv) -> np.ndarray:
         features.extend(move_features(env, distances, cell))
     if USE_APPLE_DISTANCE:
         features.append(apple_distance(env, distances))
+    if USE_REACHABLE_AREA:
+        features.extend(area_features(env))
     return np.asarray(features, dtype=np.float32)
+
+
+def area_view(state: np.ndarray) -> np.ndarray:
+    if not USE_REACHABLE_AREA:
+        return np.ones(len(RELATIVE_ACTIONS), dtype=np.float32)
+    return state[-len(RELATIVE_ACTIONS):]
 
 
 def move_view(state: np.ndarray) -> np.ndarray:
